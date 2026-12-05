@@ -62,4 +62,6 @@ const PostSchema = new mongoose_1.Schema({
 }, { timestamps: true });
 // Create a 2dsphere index on the location field to support geospatial queries
 PostSchema.index({ location: '2dsphere' });
+PostSchema.index({ creator_id: 1, createdAt: -1, _id: -1 });
+PostSchema.index({ createdAt: -1, _id: -1 });
 exports.PostModel = mongoose_1.default.model('Post', PostSchema);

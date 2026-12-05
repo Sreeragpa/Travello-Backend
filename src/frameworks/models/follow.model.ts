@@ -7,4 +7,6 @@ const FollowSchema = new mongoose.Schema({
 
 }, { timestamps: true })
 
+FollowSchema.index({ follower_id: 1, following_id: 1 });
+
 export const FollowModel = mongoose.model<IFollow>("follows", FollowSchema)

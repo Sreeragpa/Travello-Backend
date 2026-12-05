@@ -122,19 +122,21 @@ class PostUsecase {
                     posts = yield this.postRepository.findOne(postid);
                 }
                 else {
-                    posts = yield this.postRepository.findAll(page, 3);
+                    const pageSize = 3;
+                    const feedPage = page > 0 && Number.isInteger(page) && Number.isSafeInteger(page * pageSize) ? page : 1;
+                    const following = yield this.followRepository.getFollowing(userid);
+                    const creatorIds = [...new Set([userid, ...following.map(follow => String(follow.following_id))])];
+                    posts = yield this.postRepository.findFeed(creatorIds, feedPage, pageSize);
                 }
                 const postsWithAllInfo = yield Promise.all(posts.map((post) => __awaiter(this, void 0, void 0, function* () {
-                    const [isLiked, isFollowing, isSaved, likedUsers, comments] = yield Promise.all([
-                        yield this.postRepository.isPostLikedByUser(userid, post._id),
-                        yield this.followRepository.isUserFollowing(userid, post.creator_id),
-                        (yield this.postRepository.findSave(userid, post._id))
-                            ? true
-                            : false,
-                        yield this.postRepository.getlikedUsers(userid, post._id),
-                        yield this.commentRepository.getCommentsByPostId(post._id)
+                    const [isLiked, isFollowing, saved, likedUsers, comments] = yield Promise.all([
+                        this.postRepository.isPostLikedByUser(userid, post._id),
+                        this.followRepository.isUserFollowing(userid, post.creator_id),
+                        this.postRepository.findSave(userid, post._id),
+                        this.postRepository.getlikedUsers(userid, post._id),
+                        this.commentRepository.getCommentsByPostId(post._id)
                     ]);
-                    return Object.assign(Object.assign({}, post), { isLiked, isFollowing, isSaved, likedUsers, comments });
+                    return Object.assign(Object.assign({}, post), { isLiked, isFollowing, isSaved: Boolean(saved), likedUsers, comments });
                 })));
                 postsWithAllInfo.forEach((post) => {
                     var _a;
