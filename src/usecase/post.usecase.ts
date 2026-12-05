@@ -125,26 +125,28 @@ export class PostUsecase implements IPostUsecase {
             if (postid) {
                 posts = await this.postRepository.findOne(postid);
             } else {
-                posts = await this.postRepository.findAll(page,3);
+                const pageSize = 3;
+                const feedPage = page > 0 && Number.isInteger(page) && Number.isSafeInteger(page * pageSize) ? page : 1;
+                const following = await this.followRepository.getFollowing(userid);
+                const creatorIds = [...new Set([userid, ...following.map(follow => String(follow.following_id))])];
+                posts = await this.postRepository.findFeed(creatorIds, feedPage, pageSize);
             }
 
             const postsWithAllInfo = await Promise.all(
                 posts.map(async (post) => {
-                    const [isLiked, isFollowing, isSaved, likedUsers,comments] = await Promise.all(
+                    const [isLiked, isFollowing, saved, likedUsers, comments] = await Promise.all(
                         [
-                            await this.postRepository.isPostLikedByUser(userid, post._id),
-                            await this.followRepository.isUserFollowing(
+                            this.postRepository.isPostLikedByUser(userid, post._id),
+                            this.followRepository.isUserFollowing(
                                 userid,
                                 post.creator_id
                             ),
-                            (await this.postRepository.findSave(userid, post._id))
-                                ? true
-                                : false,
-                            await this.postRepository.getlikedUsers(userid, post._id),
-                            await this.commentRepository.getCommentsByPostId(post._id)
+                            this.postRepository.findSave(userid, post._id),
+                            this.postRepository.getlikedUsers(userid, post._id),
+                            this.commentRepository.getCommentsByPostId(post._id)
                         ]
                     );
-                    return { ...post, isLiked, isFollowing, isSaved, likedUsers,comments };
+                    return { ...post, isLiked, isFollowing, isSaved: Boolean(saved), likedUsers, comments };
                 })
             );
 

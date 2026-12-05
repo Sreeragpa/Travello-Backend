@@ -17,6 +17,35 @@ const mongoose_1 = __importDefault(require("mongoose"));
 const post_model_1 = require("../frameworks/models/post.model");
 const postLikes_models_1 = require("../frameworks/models/postLikes.models");
 const saves_model_1 = require("../frameworks/models/saves.model");
+const postAuthorStages = [
+    {
+        $lookup: {
+            from: "users",
+            localField: "creator_id",
+            foreignField: "_id",
+            as: "user"
+        }
+    },
+    { $unwind: "$user" }
+];
+const postProjection = {
+    $project: {
+        _id: 1,
+        creator_id: 1,
+        trip_id: 1,
+        caption: 1,
+        location: 1,
+        images: 1,
+        createdAt: 1,
+        updatedAt: 1,
+        place: 1,
+        "user.username": 1,
+        "user._id": 1,
+        "user.profileimg": 1,
+        "user.isPremium": 1,
+        likes: 1
+    }
+};
 class PostRepository {
     getPostCountByDate(days) {
         return __awaiter(this, void 0, void 0, function* () {
@@ -185,98 +214,53 @@ class PostRepository {
     findById(id) {
         throw new Error("Method not implemented.");
     }
-    findAll(page, limit) {
+    findFeed(creatorIds, page, limit) {
         return __awaiter(this, void 0, void 0, function* () {
-            const skip = (page - 1) * limit;
-            const posts = yield post_model_1.PostModel.aggregate([
-                {
-                    $lookup: {
-                        from: 'users', // Collection name of the user model
-                        localField: 'creator_id', // Field in the post model
-                        foreignField: '_id', // Field in the user model
-                        as: 'user' // Output array field
-                    }
-                },
-                {
-                    $unwind: '$user' // Unwind the array to get individual user objects
-                },
-                {
-                    $project: {
-                        _id: 1,
-                        creator_id: 1,
-                        trip_id: 1,
-                        caption: 1,
-                        location: 1,
-                        images: 1,
-                        createdAt: 1,
-                        updatedAt: 1,
-                        place: 1,
-                        'user.username': 1,
-                        'user._id': 1,
-                        'user.profileimg': 1,
-                        'user.isPremium': 1,
-                        likes: 1
-                    }
-                },
-                {
-                    $sort: {
-                        createdAt: -1
-                    }
-                },
-                {
-                    $skip: skip
-                },
-                {
-                    $limit: limit
-                }
+            var _a;
+            const authors = creatorIds.map(id => new mongoose_1.default.Types.ObjectId(id));
+            const offset = (page - 1) * limit;
+            const matchingAuthors = { $match: { creator_id: { $in: authors } } };
+            const sort = { $sort: { createdAt: -1, _id: -1 } };
+            const following = yield post_model_1.PostModel.aggregate([
+                matchingAuthors,
+                sort,
+                ...postAuthorStages,
+                { $skip: offset },
+                { $limit: limit },
+                postProjection
             ]);
-            return posts;
+            if (following.length === limit) {
+                return following;
+            }
+            let discoveryOffset = 0;
+            if (offset > 0 && following.length === 0) {
+                // Prior pages already used one slot for each visible post from these authors.
+                const [count] = yield post_model_1.PostModel.aggregate([
+                    matchingAuthors,
+                    ...postAuthorStages,
+                    { $limit: offset },
+                    { $count: "total" }
+                ]);
+                discoveryOffset = offset - ((_a = count === null || count === void 0 ? void 0 : count.total) !== null && _a !== void 0 ? _a : 0);
+            }
+            const discovery = yield post_model_1.PostModel.aggregate([
+                { $match: { creator_id: { $nin: authors } } },
+                sort,
+                ...postAuthorStages,
+                { $skip: discoveryOffset },
+                { $limit: limit - following.length },
+                postProjection
+            ]);
+            return [...following, ...discovery];
         });
     }
     findOne(postid) {
         return __awaiter(this, void 0, void 0, function* () {
-            const posts = yield post_model_1.PostModel.aggregate([
-                {
-                    $match: {
-                        _id: new mongoose_1.default.Types.ObjectId(postid)
-                    }
-                },
-                {
-                    $lookup: {
-                        from: 'users', // Collection name of the user model
-                        localField: 'creator_id', // Field in the post model
-                        foreignField: '_id', // Field in the user model
-                        as: 'user' // Output array field
-                    }
-                },
-                {
-                    $unwind: '$user' // Unwind the array to get individual user objects
-                },
-                {
-                    $project: {
-                        _id: 1,
-                        creator_id: 1,
-                        trip_id: 1,
-                        caption: 1,
-                        location: 1,
-                        images: 1,
-                        createdAt: 1,
-                        updatedAt: 1,
-                        place: 1,
-                        'user.username': 1,
-                        'user._id': 1,
-                        'user.profileimg': 1,
-                        'user.isPremium': 1,
-                        likes: 1
-                    }
-                },
-                {
-                    $sort: {
-                        createdAt: -1
-                    }
-                }
+            return post_model_1.PostModel.aggregate([
+                { $match: { _id: new mongoose_1.default.Types.ObjectId(postid) } },
+                ...postAuthorStages,
+                postProjection
             ]);
-            return posts;
         });
     }
     getlikedUsers(userid, postid) {

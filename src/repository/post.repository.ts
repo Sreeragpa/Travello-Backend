@@ -1,4 +1,4 @@
-import mongoose from "mongoose";
+import mongoose, { PipelineStage } from "mongoose";
 import IPost, {  ISave } from "../entities/post.entity";
 import { PostModel } from "../frameworks/models/post.model";
 import { PostLikeModel } from "../frameworks/models/postLikes.models";
@@ -7,6 +7,37 @@ import { SaveModel } from "../frameworks/models/saves.model";
 import { Model } from "mongoose";
 import { ILikedUser } from "../interfaces/repositories/IUser.repository";
 import { IStatisticsData } from "../entities/admin.entity";
+
+const postAuthorStages: PipelineStage[] = [
+  {
+    $lookup: {
+      from: "users",
+      localField: "creator_id",
+      foreignField: "_id",
+      as: "user"
+    }
+  },
+  { $unwind: "$user" }
+];
+
+const postProjection: PipelineStage.Project = {
+  $project: {
+    _id: 1,
+    creator_id: 1,
+    trip_id: 1,
+    caption: 1,
+    location: 1,
+    images: 1,
+    createdAt: 1,
+    updatedAt: 1,
+    place: 1,
+    "user.username": 1,
+    "user._id": 1,
+    "user.profileimg": 1,
+    "user.isPremium": 1,
+    likes: 1
+  }
+};
 
 export class PostRepository implements IPostRepository {
   async getPostCountByDate(days: number): Promise<IStatisticsData[]> {
@@ -167,104 +198,54 @@ export class PostRepository implements IPostRepository {
   findById(id: string): Promise<IPost | null> {
     throw new Error("Method not implemented.");
   }
-  async findAll(page: number,limit: number): Promise<IPost[]> {
-    const skip = (page - 1) * limit;
-    const posts = await PostModel.aggregate([
-      {
-        $lookup: {
-          from: 'users', // Collection name of the user model
-          localField: 'creator_id', // Field in the post model
-          foreignField: '_id', // Field in the user model
-          as: 'user' // Output array field
-        }
-      },
-      {
-        $unwind: '$user' // Unwind the array to get individual user objects
-      },
-      {
-        $project: {
-          _id: 1,
-          creator_id: 1,
-          trip_id: 1,
-          caption: 1,
-          location: 1,
-          images: 1,
-          createdAt: 1,
-          updatedAt: 1,
-          place: 1,
-          'user.username': 1,
-          'user._id': 1,
-          'user.profileimg': 1,
-          'user.isPremium': 1,
-          likes: 1
-        }
-      },
-      {
-        $sort: {
-          createdAt: -1
-        }
-      },
-      {
-        $skip: skip
-      },
-      {
-        $limit: limit
-      }
+  async findFeed(creatorIds: string[], page: number, limit: number): Promise<IPost[]> {
+    const authors = creatorIds.map(id => new mongoose.Types.ObjectId(id));
+    const offset = (page - 1) * limit;
+    const matchingAuthors = { $match: { creator_id: { $in: authors } } };
+    const sort: PipelineStage.Sort = { $sort: { createdAt: -1, _id: -1 } };
+    const following = await PostModel.aggregate<IPost>([
+      matchingAuthors,
+      sort,
+      ...postAuthorStages,
+      { $skip: offset },
+      { $limit: limit },
+      postProjection
     ]);
 
+    if (following.length === limit) {
+      return following;
+    }
 
-    return posts
+    let discoveryOffset = 0;
+    if (offset > 0 && following.length === 0) {
+      // Prior pages already used one slot for each visible post from these authors.
+      const [count] = await PostModel.aggregate<{ total: number }>([
+        matchingAuthors,
+        ...postAuthorStages,
+        { $limit: offset },
+        { $count: "total" }
+      ]);
+      discoveryOffset = offset - (count?.total ?? 0);
+    }
+
+    const discovery = await PostModel.aggregate<IPost>([
+      { $match: { creator_id: { $nin: authors } } },
+      sort,
+      ...postAuthorStages,
+      { $skip: discoveryOffset },
+      { $limit: limit - following.length },
+      postProjection
+    ]);
+
+    return [...following, ...discovery];
   }
 
   async findOne(postid: string): Promise<IPost[]> {
-
-
-    const posts = await PostModel.aggregate([
-      {
-        $match: {
-          _id: new mongoose.Types.ObjectId(postid)
-        }
-      },
-      {
-        $lookup: {
-          from: 'users', // Collection name of the user model
-          localField: 'creator_id', // Field in the post model
-          foreignField: '_id', // Field in the user model
-          as: 'user' // Output array field
-        }
-      },
-      {
-        $unwind: '$user' // Unwind the array to get individual user objects
-      },
-      {
-        $project: {
-          _id: 1,
-          creator_id: 1,
-          trip_id: 1,
-          caption: 1,
-          location: 1,
-          images: 1,
-          createdAt: 1,
-          updatedAt: 1,
-          place: 1,
-          'user.username': 1,
-          'user._id': 1,
-          'user.profileimg': 1,
-          'user.isPremium': 1,
-          likes: 1
-        }
-      },
-      {
-        $sort: {
-          createdAt: -1
-        }
-      }
+    return PostModel.aggregate<IPost>([
+      { $match: { _id: new mongoose.Types.ObjectId(postid) } },
+      ...postAuthorStages,
+      postProjection
     ]);
-
-
-
-
-    return posts
   }
 
   async getlikedUsers(userid: string,postid: string): Promise<ILikedUser[]> {
